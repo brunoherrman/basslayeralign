@@ -37,7 +37,7 @@ bool LayerAlignProcessor::isBusesLayoutSupported (const BusesLayout& b) const
 void LayerAlignProcessor::prepareToPlay (double sr, int block)
 {
     const juce::ScopedLock l (rebuildLock);
-    rate = sr; builtTap = isKickTap(); builtLive = liveWanted() || builtTap; engine.prepare (sr, builtLive); evener.prepare (sr, engine.getLatency()); noteSeen = 0; evenWet = levelsBass() ? 1.0f : 0.0f; builtTune = tuneWanted(); tuner.prepare (sr, builtTune); loop = std::make_shared<Loop>(); loop->prepare (sr); for (auto* q : { &bassDelay[0], &bassDelay[1], &dryDelay[0], &dryDelay[1] }) q->assign ((size_t) juce::nextPowerOfTwo (totalLatency() + 1), 0.0f); bassPos = 0; if (builtTap) hub->offer (this, loop); else hub->retire (this); side.assign ((size_t) std::max (block, 64), 0.0f); wet = *pBypass > 0.5f ? 0.0f : 1.0f; setLatencySamples (totalLatency());
+    rate = sr; builtTap = isKickTap(); builtLive = liveWanted() || builtTap; engine.prepare (sr, builtLive); evener.prepare (sr, engine.getLatency()); ceiling.prepare (sr, ! builtLive); noteSeen = 0; evenWet = levelsBass() ? 1.0f : 0.0f; builtTune = tuneWanted(); tuner.prepare (sr, builtTune); loop = std::make_shared<Loop>(); loop->prepare (sr); for (auto* q : { &bassDelay[0], &bassDelay[1], &dryDelay[0], &dryDelay[1] }) q->assign ((size_t) juce::nextPowerOfTwo (totalLatency() + 1), 0.0f); bassPos = 0; if (builtTap) hub->offer (this, loop); else hub->retire (this); side.assign ((size_t) std::max (block, 64), 0.0f); wet = *pBypass > 0.5f ? 0.0f : 1.0f; setLatencySamples (totalLatency());
 }
 
 void LayerAlignProcessor::handleAsyncUpdate()
@@ -72,12 +72,13 @@ void LayerAlignProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         const int m = std::min (64, n - at);
         for (int i = 0; i < m; ++i) { float x = 0; for (int c = 0; c < sc.getNumChannels(); ++c) x += sc.getSample (c, at + i); mono[i] = sc.getNumChannels() > 0 ? x / (float) sc.getNumChannels() : 0.0f; }
         for (int c = 0; c < ch; ++c) p[c] = main.getWritePointer (c, at);
-        float bl[64], br[64], dry[2][64]; for (int i = 0; i < m; ++i, ++bassPos) { const int k = sc.getNumChannels(); bassDelay[0][(size_t) (bassPos & mask)] = k > 0 ? sc.getSample (0, at + i) : 0.0f; bassDelay[1][(size_t) (bassPos & mask)] = k > 0 ? sc.getSample (k - 1, at + i) : 0.0f; const auto q = (size_t) ((bassPos - totalLatency()) & mask); for (int c = 0; c < ch; ++c) { dryDelay[c][(size_t) (bassPos & mask)] = p[c][i]; dry[c][i] = dryDelay[c][q]; } bl[i] = bassDelay[0][q]; br[i] = bassDelay[1][q]; }
+        float bl[64], br[64], cl[64], cr[64], dry[2][64]; const int early = totalLatency() - ceiling.getLatency(); for (int i = 0; i < m; ++i, ++bassPos) { const int k = sc.getNumChannels(); bassDelay[0][(size_t) (bassPos & mask)] = k > 0 ? sc.getSample (0, at + i) : 0.0f; bassDelay[1][(size_t) (bassPos & mask)] = k > 0 ? sc.getSample (k - 1, at + i) : 0.0f; const auto q = (size_t) ((bassPos - totalLatency()) & mask); for (int c = 0; c < ch; ++c) { dryDelay[c][(size_t) (bassPos & mask)] = p[c][i]; dry[c][i] = dryDelay[c][q]; } bl[i] = bassDelay[0][q]; br[i] = bassDelay[1][q]; const auto w = (size_t) ((bassPos - early) & mask); cl[i] = bassDelay[0][w]; cr[i] = bassDelay[1][w]; ceiling.hear (bassDelay[0][(size_t) (bassPos & mask)], bassDelay[1][(size_t) (bassPos & mask)]); }
         if (builtTune) tuner.process (p, ch, mono, m, *pTune > 1.5f ? la::Tuner::note : *pTune > 0.5f ? la::Tuner::fine : la::Tuner::off);
         const bool hearBass = ! s.onShots && ! builtLive; if (hearBass) for (int i = 0; i < m; ++i) evener.listen (0.5f * (p[0][i] + p[ch - 1][i]));
         if (even) std::fill (mono, mono + m, 0.0f);
         { const double q = ppq + (at - tuner.getLatency()) * step; engine.process (p, ch, mono, m, s, ppq >= 0 && q >= 0 ? q : -1, step); }
         if (hearBass) for (int i = 0; i < m; ++i) { const float g = evener.gain(), to = even ? 1.0f : 0.0f; evenWet = to > evenWet ? std::min (to, evenWet + ramp) : std::max (to, evenWet - ramp); const float x = evenWet == 1.0f ? g : 1 + (g - 1) * evenWet; if (x != 1.0f) for (int c = 0; c < ch; ++c) p[c][i] *= x; }
+        { const float* b[2] = { cl, cr }; ceiling.process (p, ch, b, m, s.onShots && s.even > 0 && s.levelDb < 12); } // no layer peak stands above the bass
         if (wet != 1.0f || target != 1.0f)
             for (int i = 0; i < m; ++i) { wet = target > wet ? std::min (target, wet + ramp) : std::max (target, wet - ramp); for (int c = 0; c < ch; ++c) { const float d = dry[c][i]; p[c][i] = d + (p[c][i] - d) * wet; } }
         if (even) for (; noteSeen < evener.notes.count.load(); ++noteSeen) // shown like hits in the editor

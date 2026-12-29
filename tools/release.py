@@ -1,4 +1,4 @@
-"""release.py            : builds the installer, the zip and the signed latest.txt in DISTRIBUIR
+"""release.py            : builds the installer, the zip and the signed latest.txt in DISTRIBUIR/<version>
 release.py --publish  : also uploads them as a GitHub release (needs the repository to exist)"""
 import base64,hashlib,os,re,shutil,subprocess,sys
 from pathlib import Path
@@ -19,8 +19,9 @@ if __name__=='__main__':
     if '--header' in sys.argv: public_header(ROOT/'plugin/src/UpdateKey.h'); sys.exit()
     v=re.search(r'VERSION (\d+\.\d+\.\d+) LANG',(ROOT/'plugin/CMakeLists.txt').read_text())[1]
     assert f'"{v}"' in (VST/'Contents/Resources/moduleinfo.json').read_text(),'build the plugin first'
-    for p in OUT.glob('BassLayerAlign*'): shutil.rmtree(p) if p.is_dir() else p.unlink()
-    shutil.copytree(VST,OUT/VST.name); s=OUT/'BassLayerAlign-Setup.exe'; setup(v,s); (OUT/'latest.txt').write_text(manifest(v,s),newline='\n')
-    stage=ROOT/'plugin/build/zip'; shutil.rmtree(stage,ignore_errors=True); stage.mkdir(); shutil.copytree(VST,stage/VST.name); shutil.copy(OUT/'LEIA-ME.txt',stage); shutil.make_archive(str(OUT/f'BassLayerAlign-{v}-Windows'),'zip',stage)
+    READ=OUT/'LEIA-ME.txt'; OUT=OUT/v; OUT.mkdir(exist_ok=True); s=OUT/'BassLayerAlign-Setup.exe' # one folder per version; an installer already there (the one that was listened to) is kept
+    if not s.exists(): setup(v,s)
+    (OUT/'latest.txt').write_text(manifest(v,s),newline='\n')
+    stage=ROOT/'plugin/build/zip'; shutil.rmtree(stage,ignore_errors=True); stage.mkdir(); shutil.copytree(VST,stage/VST.name); shutil.copy(READ,stage); shutil.make_archive(str(OUT/f'BassLayerAlign-{v}-Windows'),'zip',stage)
     print('\n'.join(f'{p.name} {p.stat().st_size}' for p in OUT.iterdir() if p.is_file()))
     if '--publish' in sys.argv: subprocess.run(['gh','release','create','v'+v,str(s),str(OUT/'latest.txt'),str(OUT/f'BassLayerAlign-{v}-Windows.zip'),'--repo',REPO,'--title',f'BassLayerAlign {v}','--notes-file',str(ROOT/'tools/notes.md')],check=True)

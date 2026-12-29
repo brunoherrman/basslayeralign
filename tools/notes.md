@@ -1,1 +1,4 @@
-Novidades em BassLayerAlign 0.2.0: EVEN nos shots, nivelador de notas no canal do bass, versão na tela e atualização automática.
+- Fixed: EVEN could raise the layer above the bass. It now keeps the level you mixed, under the bass.
+- New: where bass + layer would peak above the bass alone, the layer gives way for a few milliseconds. The bass is not touched.
+- EVEN now works together with Follow bass.
+- Version and updates moved to the top right corner.

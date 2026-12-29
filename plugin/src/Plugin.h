@@ -2,6 +2,7 @@
 #include "Tuner.h"
 #include "Loop.h"
 #include "Evener.h"
+#include "Ceiling.h"
 
 class LayerAlignProcessor final : public juce::AudioProcessor, private juce::AudioProcessorValueTreeState::Listener, private juce::AsyncUpdater
 {
@@ -10,7 +11,7 @@ public:
     ~LayerAlignProcessor() override;
     void prepareToPlay (double, int) override;
     void releaseResources() override {}
-    void reset() override { engine.reset(); tuner.reset(); evener.reset(); noteSeen = 0; }
+    void reset() override { engine.reset(); tuner.reset(); evener.reset(); ceiling.reset(); noteSeen = 0; }
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
@@ -33,8 +34,9 @@ public:
     la::Engine engine;
     la::Tuner tuner;
     la::Evener evener;
+    la::Ceiling ceiling;
     bool levelsBass() const { return *pOn > 0.5f && *pOn < 1.5f && *pEven > 0.5f && ! liveWanted(); } // on the bass, Even on: volume only
-    int totalLatency() const { return engine.getLatency() + tuner.getLatency(); }
+    int totalLatency() const { return engine.getLatency() + tuner.getLatency() + ceiling.getLatency(); }
     std::atomic<bool> hostPlaying { false }, sideConnected { false };
     std::atomic<double> bpm { 120 }, ppqNow { -1 };
     juce::CriticalSection rebuildLock; // editor reads vs. engine rebuild (never taken by the audio thread)

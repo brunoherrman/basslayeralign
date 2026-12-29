@@ -21,7 +21,7 @@ std::vector<Point<float>> outline()
     for (auto q : side (false)) all.push_back (q); auto l = side (true); for (auto it = l.rbegin(); it != l.rend(); ++it) all.push_back ({ -it->x, it->y });
     return all;
 }
-Rectangle<float> updateTag() { return { 88, 91, 146, 22 }; }
+Rectangle<float> updateTag() { return { 808, 12, 196, 20 }; }
 Rectangle<float> followTag() { return { 900, 254, 98, 24 }; }
 Rectangle<float> tuneTag() { return { 784, 254, 108, 24 }; }
 Rectangle<float> autoTag (int i) { return { 516 + 90 * (float) i - 23, 458.5f, 46, 17 }; }
@@ -281,8 +281,9 @@ void LayerAlignEditor::drawText (Graphics& g)
         if (small.isEmpty()) switch (v.ev[(size_t) i].why) { case la::Why::moved: small = db (v.ev[(size_t) i].gainDb) + (shots() ? " where they meet" : " low end"); break; case la::Why::noMain: small = shots() ? "No layer on this hit" : "No bass on this hit"; break; case la::Why::noSide: small = shots() ? "Layer plays alone" : "Bass plays alone"; break; case la::Why::noSharedLow: small = "No shared low end"; break; case la::Why::noGain: small = "No useful gain here"; break; }
     }
     { // version and updates
-        const auto r = updateTag(); const auto us = updater->state(); const bool call = us == Updater::ready || us == Updater::restart; g.setFont (font (14)); g.setColour (dim); g.drawText ("v" + updater->self(), Rectangle<float> (40, r.getY(), 48, r.getHeight()), Justification::centredLeft, false);
-        g.setColour (call ? Colour (0xfff1f1ee) : Colour (0xff1b1b1b)); g.fillRoundedRectangle (r, 4); g.setColour (call ? Colour (0xff0b0b0b) : dim); if (! call) g.drawRoundedRectangle (r.reduced (0.5f), 4, 1); g.setFont (font (13, true)); g.drawText (updateText(), r, Justification::centred, false);
+        const auto r = updateTag(); const auto us = updater->state(); const bool call = us == Updater::ready || us == Updater::restart || us == Updater::failed; const auto f = font (12.5f, call); const auto text = "v" + updater->self() + "   " + updateText();
+        g.setFont (f); g.setColour (call ? Colours::white : dim.withAlpha (0.65f)); g.drawText (text, r, Justification::centredRight, false);
+        if (us == Updater::ready) { const float w = GlyphArrangement::getStringWidth (f, updateText()); g.fillRect (r.getRight() - w, r.getBottom() - 2, w, 1.0f); }
     }
     g.setColour (ivory); g.setFont (font (44, true, 0.82f)); g.drawText (big, Rectangle<float> (476, 298, 190, 46), Justification::centredLeft, false); g.setFont (font (15)); g.drawText (small, Rectangle<float> (476, 342, 190, 20), Justification::centredLeft, false);
     g.setFont (font (22, true)); g.setColour (on ("auto") ? Colour (0xff0c0c0c) : ivory); g.drawText ("AUTO", Rectangle<float> (676, 307, 164, 54), Justification::centred, false); g.setFont (font (18, true)); g.setColour (by ? Colour (0xff0c0c0c) : ivory); g.drawText ("Bypass", Rectangle<float> (848, 307, 160, 54), Justification::centred, false);

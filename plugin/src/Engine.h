@@ -145,7 +145,7 @@ public:
     void reset()
     {
         s = 0; cur = 0; pend.clear(); active.clear(); ratios.clear(); refS = refM = refLow = 1e-6f; events.clear(); shots.clear();
-        accS = accM = 0; liveState = 0; liveMax = 0; liveG = 1; liveStart = 0; lastGain = 1; corrPrev = 0; playhead = 0;
+        balanced = 0; accS = accM = 0; liveState = 0; liveMax = 0; liveG = 1; liveStart = 0; lastGain = 1; corrPrev = 0; playhead = 0;
     }
 
     // main: 1 or 2 channels in place. side may be null. ppq: position of the first sample, or negative.
@@ -274,7 +274,7 @@ private:
     template <typename T, int N> struct Small { std::array<T, N> v {}; int n = 0; void clear() { n = 0; } bool full() const { return n == N; }
         void push (const T& x) { if (full()) pop(); v[(size_t) n++] = x; } void pop() { for (int i = 1; i < n; ++i) v[(size_t) i - 1] = v[(size_t) i]; --n; } T& operator[] (int i) { return v[(size_t) i]; } };
     Small<Pending, 64> pend;
-    struct Active { Shot s; int64_t id; bool counted; bool levelled = false; float loud = -99, top = 0; int tries = 0, reads = 0; int64_t nextTry = 0; std::array<float, 10> read {}; };
+    struct Active { Shot s; int64_t id; bool counted; bool levelled = false; float loud = -99, top = 0, mixed = -99, trim = 0; int tries = 0, reads = 0; int64_t nextTry = 0; std::array<float, 10> read {}; };
     Small<Active, 24> active;
     Small<float, 15> ratios;
     int liveState = 0; float liveMax = 0, liveG = 1, lastGain = 1; int64_t liveStart = 0; Small<float, 8> livePeaks, liveLens;
@@ -457,7 +457,7 @@ private:
         }
         const float need = 0.015f * refSub();
         for (int i = 0; i < active.n; ++i)                       // finished shots teach Glue what a normal ratio is
-            if (! active[i].counted && active[i].s.b < m) { active[i].counted = true; if (set.onShots) { if (active[i].levelled && active[i].loud > -80) ratios.push (active[i].loud); continue; } const float y = meanEnv (subEnv(), active[i].s.a, active[i].s.b); if (y > need && y > 1e-5f) ratios.push (20 * std::log10 (meanEnv (shotEnv(), active[i].s.a, active[i].s.b) / y)); }
+            if (! active[i].counted && active[i].s.b < m) { active[i].counted = true; if (set.onShots) { if (active[i].levelled && active[i].loud > -80) { const bool e = set.even > 0 && set.levelDb < 12; ratios.push (e ? active[i].mixed : active[i].loud); if (e) balance (active[i]); } continue; } const float y = meanEnv (subEnv(), active[i].s.a, active[i].s.b); if (y > need && y > 1e-5f) ratios.push (20 * std::log10 (meanEnv (shotEnv(), active[i].s.a, active[i].s.b) / y)); }
         while (active.n > 0 && active[0].counted && active[0].s.b < m - (int64_t) lowRate) active.pop();
     }
 
@@ -480,13 +480,18 @@ private:
         if (set.onShots)                                          // Level: never above the bass, shot by shot
         {
             float top = 0; for (int64_t k = sh.a; k < sh.b; ++k) top = std::max (top, envKM[(size_t) (k & kMask)]);
-            q->top = top; if (set.even > 0 && top > 0) top = bodyLoudness (sh, top);
+            q->top = top; const bool evens = set.even > 0 && set.levelDb < 12; float asMixed = 0; if (evens && top > 0) { asMixed = bodyLoudness (sh, top, false); top = bodyLoudness (sh, top, true); if (asMixed > 0) q->mixed = (float) (10 * std::log10 (asMixed)); }
             const double x = top; const int c = 1;
             float lift = 0; if (c > 0 && x > 0) q->loud = (float) (10 * std::log10 (x / c));
             if (c > 0 && bassK > 1e-8 && set.levelDb < 12)
             {
                 float want = std::min (q->loud, (float) (10 * std::log10 (bassK)) + set.levelDb);        // the bass is the ceiling
                 if (ratios.n >= 3) { auto t = ratios.v; std::sort (t.begin(), t.begin() + ratios.n); want = std::min (t[(size_t) (ratios.n * 7 / 10)], (float) (10 * std::log10 (bassK)) + set.levelDb); } // and hits match each other
+                if (evens) // around the volume the user mixed, not around the bass
+                {
+                    want = q->mixed; if (ratios.n >= 3) { double p = 0; for (int i = 0; i < ratios.n; ++i) p += std::pow (10.0, ratios[i] / 10); want = (float) (10 * std::log10 (p / ratios.n)); }
+                    if (! q->levelled) q->trim = trim; want = std::min (want, (float) (10 * std::log10 (bassK)) + set.levelDb) + q->trim;
+                }
                 lift = std::clamp (want - q->loud, -30.0f, 12.0f); if (lift > 0 && ratios.n >= 3 && want - q->loud > 22) lift = 0; // a ghost note stays a ghost note
             }
             sh.liftDb = q->levelled ? std::min (q->s.liftDb, lift) : lift; q->levelled = true; q->s.liftDb = sh.liftDb; shots.write (q->id, sh);
@@ -523,11 +528,22 @@ private:
         const float under = (float) (10 * std::log10 (top / x)), up = std::clamp (under, 0.0f, 10.0f), fade = std::clamp ((30 - under) / 14, 0.0f, 1.0f); return set.even * up * fade;
     }
     // loudest 50 ms of a hit after Even: closer to what the ear calls its volume than the top of the attack
-    float bodyLoudness (const Shot& sh, float top)
+    float bodyLoudness (const Shot& sh, float top, bool shaped)
     {
-        const int W = std::max (1, (int) (0.050 * lowRate)); std::array<float, 256> win {}; double sum = 0, best = 0; const int w = std::min (W, 256);
-        for (int64_t k = sh.a; k < sh.b; ++k) { auto& o = win[(size_t) ((k - sh.a) % w)]; sum -= o; o = envKM[(size_t) (k & kMask)] * (float) std::pow (10.0, bodyLift (k, top) / 10); sum += o; best = std::max (best, sum / w); }
+        const int W = std::max (1, (int) (0.050 * lowRate)); std::array<float, 256> win {}; double sum = 0, best = 0; const int w = std::min (W, 256); const Tie tie = shaped && set.follow ? tieTo (sh) : Tie {};
+        for (int64_t k = sh.a; k < sh.b; ++k) { auto& o = win[(size_t) ((k - sh.a) % w)]; sum -= o; const float g = shaped ? tieGain (tie, sh, k) : 1.0f; o = envKM[(size_t) (k & kMask)] * (shaped ? (float) std::pow (10.0, bodyLift (k, top) / 10) * g * g : 1.0f); sum += o; best = std::max (best, sum / w); }
         return (float) best;
+    }
+    // Over the last seconds the layer keeps the volume it was mixed at, and stays clearly under the bass
+    static constexpr float kUnderBass = 3.0f; // dB
+    double sumMixed = 0, sumFree = 0, sumBass = 0; float trim = 0; int64_t balanced = 0;
+    void balance (const Active& q)
+    {
+        const Shot& sh = q.s; const Tie tie = set.follow ? tieTo (sh) : Tie {}; double mixed = 0, free = 0;
+        for (int64_t k = sh.a; k < sh.b; ++k) { const double x = envKM[(size_t) (k & kMask)], g = tieGain (tie, sh, k); mixed += x; free += x * g * g * std::pow (10.0, (bodyLift (k, q.top) + sh.liftDb - q.trim) / 10); }
+        const int64_t from = std::max (balanced, sh.b - (int64_t) (8 * lowRate)); const double fade = std::exp (-(double) std::max<int64_t> (0, sh.b - from) / (8 * lowRate)); sumMixed = sumMixed * fade + mixed; sumFree = sumFree * fade + free; sumBass *= fade;
+        for (int64_t k = from; k < sh.b; ++k) sumBass += envKS[(size_t) (k & kMask)]; balanced = std::max (balanced, sh.b);
+        if (ratios.n >= 3 && sumFree > 0 && sumBass > 0) trim = (float) std::clamp (10 * std::log10 (std::min (sumMixed, sumBass * std::pow (10.0, (set.levelDb - kUnderBass) / 10)) / sumFree), -24.0, 4.0);
     }
     float pitchOf (const Ring<float, kHist>& r, int64_t from, int N, bool dark) const { return pitch ([&r] (int64_t k) { return r.get (k); }, from, N, dark, lowRate); }
     void comparePitch (Shot& sh, int64_t from) const
@@ -540,18 +556,24 @@ private:
 
     // Follow: a hit that belongs to a bass note takes over the attack and the end of that note.
     // Hits that lead into a note, or answer where the bass is silent, are left alone.
-    void followBass (const Shot& sh, int64_t from)
+    struct Tie { bool on = false, attackOnly = false; float bp = 1; int64_t top = 0; };
+    Tie tieTo (const Shot& sh) const
     {
         const auto ms = [this] (double x) { return (int64_t) (x * 0.001 * lowRate); }; const auto& B = subEnv(); const auto& L = shotEnv();
         float bp = 0; int64_t top = sh.a; for (int64_t k = sh.a; k < std::min ({ sh.b, sh.a + ms (160), known }); ++k) if (B.get (k) > bp) { bp = B.get (k); top = k; }
-        if (bp < 0.12f * refSub() || bp < 1e-4f) return;
-        int64_t on = sh.a - ms (80); while (on < top && B.get (on) < 0.3f * bp) ++on; if (on > sh.a + ms (80)) return;
+        if (bp < 0.12f * refSub() || bp < 1e-4f) return {};
+        int64_t on = sh.a - ms (80); while (on < top && B.get (on) < 0.3f * bp) ++on; if (on > sh.a + ms (80)) return {};
         int64_t off = top; while (off < known && B.get (off) > 0.1f * bp) ++off;
-        const bool attackOnly = sh.b - sh.a > (off - std::max (on, sh.a)) * 8 / 5;
+        Tie t; t.on = true; t.bp = bp; t.top = top; t.attackOnly = sh.b - sh.a > (off - std::max (on, sh.a)) * 8 / 5; return t;
+    }
+    float tieGain (const Tie& t, const Shot& sh, int64_t k) const { return ! t.on || (t.attackOnly && k >= t.top) ? 1.0f : std::clamp (subEnv().get (k) / t.bp / std::max (shotEnv().get (k) / std::max (sh.peak, 1e-6f), 0.05f), 0.05f, 1.0f); }
+    void followBass (const Shot& sh, int64_t from)
+    {
+        const Tie t = tieTo (sh); if (! t.on) return;
         for (int64_t k = from; k < from + 8; ++k)
         {
-            if (k < sh.a || k >= sh.b + ms (40) || (attackOnly && k >= top)) continue;
-            const float g = std::clamp (B.get (k) / bp / std::max (L.get (k) / std::max (sh.peak, 1e-6f), 0.05f), 0.05f, 1.0f); auto& r = rawG[(size_t) (k & kMask)]; r = std::min (r, g);
+            if (k < sh.a || k >= sh.b + (int64_t) (0.040 * lowRate) || (t.attackOnly && k >= t.top)) continue;
+            const float g = tieGain (t, sh, k); auto& r = rawG[(size_t) (k & kMask)]; r = std::min (r, g);
         }
     }
     Shot withGlue (Shot x) const { if (! set.onShots) x.liftDb = std::clamp (x.liftDb * set.glue, -4.0f, 4.0f); return x; }
