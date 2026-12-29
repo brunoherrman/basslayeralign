@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(LayerAlign VERSION 0.2.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_executable(engine_test test/engine_test.cpp)
+if(EXISTS ${CMAKE_SOURCE_DIR}/src/Plugin.cpp)
+  include(plugin.cmake)
+endif()

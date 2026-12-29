@@ -1,0 +1,23 @@
+name: build
+on:
+  pull_request:
+  push: { branches: [main] }
+permissions: { contents: read } # a pull request can never write to the repository or publish
+concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: pip install numpy scipy
+      - run: cmake -S plugin -B plugin/build -G "Visual Studio 17 2022" -A x64
+      - run: cmake --build plugin/build --config Release --target LayerAlign_VST3 engine_test host_test update_test --parallel
+      - run: python plugin/test/check.py
+        env: { BASSLAYERALIGN_NO_UPDATE: 1 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: BassLayerAlign-unsigned-test-build
+          path: plugin/build/LayerAlign_artefacts/Release/VST3
+          retention-days: 7

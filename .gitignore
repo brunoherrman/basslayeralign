@@ -1,0 +1,40 @@
+# Allow-list: nothing is uploaded unless it is named here.
+# Private audio, project files, builds and signing keys stay out even if they are dropped in this folder.
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/README.pt-BR.md
+!/LICENSE
+!/SECURITY.md
+!/CONTRIBUTING.md
+!/docs/
+!/plugin/
+!/tools/
+/plugin/*
+!/plugin/CMakeLists.txt
+!/plugin/plugin.cmake
+!/plugin/src/
+!/plugin/assets/
+!/plugin/test/
+/plugin/test/*
+!/plugin/test/*.cpp
+!/plugin/test/common.h
+!/plugin/test/bass_types.py
+!/plugin/test/check.py
+!/plugin/test/update_check.py
+# never, wherever they are
+*.wav
+*.aif*
+*.mp3
+*.flac
+*.f32
+*.als
+*.pem
+*.key
+*.pfx
+*.env
+*.exe
+*.zip
+*.vst3
+__pycache__/

@@ -1,0 +1,13 @@
+name: Bug
+description: Something sounds or works wrong / Algo soa ou funciona errado
+body:
+  - type: input
+    attributes: { label: "Plugin version and DAW / Versão do plugin e DAW", placeholder: "0.2.0, Ableton Live 12.2" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: "What happened / O que aconteceu" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: "How to repeat it / Como repetir" }
+  - type: markdown
+    attributes: { value: "Security problem? Do not post it here, see SECURITY.md. / Falha de segurança? Não poste aqui." }
